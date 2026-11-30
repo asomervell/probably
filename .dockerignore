@@ -1,0 +1,6 @@
+.git
+.env
+.env.*
+.secure
+gha-creds-*.json
+node_modules

@@ -31,7 +31,7 @@ runs:
         CURRENT_TAG="${{ inputs.version }}"
         
         # Get the previous semantic version tag (skip the current one)
-        PREV_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${CURRENT_TAG}$" | head -1)
+        PREV_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | awk -v current="$CURRENT_TAG" '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && $0 != current && !found { print; found=1 }')
         
         echo "Current tag: $CURRENT_TAG"
         echo "Previous tag: ${PREV_TAG:-none}"
@@ -47,17 +47,12 @@ runs:
         
         # Get commits for this release
         if [ -n "$PREV_TAG" ]; then
-          COMMITS=$(git log ${PREV_TAG}..${COMMIT_REF} --pretty=format:"%H|%s|%b" --reverse)
           COMMIT_RANGE="${PREV_TAG}..${COMMIT_REF}"
         else
-          COMMITS=$(git log ${COMMIT_REF} --pretty=format:"%H|%s|%b" --reverse)
           COMMIT_RANGE="${COMMIT_REF}"
         fi
         
         # Save commit info
-        echo "commits<<EOF" >> $GITHUB_OUTPUT
-        echo "$COMMITS" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
         
         echo "current_tag=$CURRENT_TAG" >> $GITHUB_OUTPUT
         echo "prev_tag=${PREV_TAG:-}" >> $GITHUB_OUTPUT
@@ -65,6 +60,8 @@ runs:
         echo "commit_ref=$COMMIT_REF" >> $GITHUB_OUTPUT
 
     - name: Install Cursor CLI
+      if: inputs.cursor_api_key != ''
+      continue-on-error: true
       shell: bash
       run: |
         curl https://cursor.com/install -fsS | bash
@@ -182,124 +179,26 @@ runs:
     - name: Generate fallback release notes
       if: steps.cursor.outputs.cursor_failed == 'true' || steps.cursor.outcome == 'failure'
       shell: bash
+      env:
+        CURRENT_TAG: ${{ steps.context.outputs.current_tag }}
+        PREV_TAG: ${{ steps.context.outputs.prev_tag }}
+        COMMIT_REF: ${{ steps.context.outputs.commit_ref }}
       run: |
-        CURRENT_TAG="${{ steps.context.outputs.current_tag }}"
-        PREV_TAG="${{ steps.context.outputs.prev_tag }}"
-        COMMITS="${{ steps.context.outputs.commits }}"
-        
-        echo "📝 Generating fallback release notes from commit messages..."
-        
-        # Categorize commits
-        FEATURES=""
-        FIXES=""
-        BREAKING=""
-        OTHER=""
-        
-        while IFS='|' read -r hash subject body; do
-          # Skip commits with empty hash or subject
-          [ -z "$hash" ] && continue
-          subject=$(echo "$subject" | xargs)  # Trim whitespace
-          [ -z "$subject" ] && continue
-          
-          # Determine the release note content
-          formatted_note=""
-          
-          if [ -n "$body" ]; then
-            # Clean body: trim whitespace and remove empty lines
-            body_cleaned=$(echo "$body" | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | grep -v '^$' | head -20)
-            
-            # Skip if body is empty after cleaning
-            if [ -n "$body_cleaned" ]; then
-              # If body has bullet points, preserve them
-              if echo "$body_cleaned" | grep -qE '^[-*]'; then
-                # Process each line, ensuring proper bullet format
-                while IFS= read -r line; do
-                  line=$(echo "$line" | xargs)  # Trim whitespace
-                  [ -z "$line" ] && continue
-                  if echo "$line" | grep -qE '^[-*]'; then
-                    formatted_note="${formatted_note}${line}\n"
-                  else
-                    formatted_note="${formatted_note}- ${line}\n"
-                  fi
-                done <<< "$body_cleaned"
-              else
-                # No bullets in body, format as single bullet point
-                formatted_note="- ${body_cleaned}\n"
-              fi
-            fi
-          fi
-          
-          # If no body content, use subject (with prefix stripped)
-          if [ -z "$formatted_note" ]; then
-            release_note=$(echo "$subject" | sed 's/^[^:]*: *//' | xargs)
-            if [ -n "$release_note" ]; then
-              formatted_note="- ${release_note}\n"
-            fi
-          fi
-          
-          # Final validation: skip if still empty or just whitespace/newlines
-          formatted_note_check=$(echo -e "$formatted_note" | tr -d '[:space:]-*')
-          [ -z "$formatted_note_check" ] && continue
-          
-          # Categorize based on subject prefix
-          if echo "$subject" | grep -qE '^feat!|^fix!|BREAKING CHANGE:'; then
-            BREAKING="${BREAKING}${formatted_note}"
-          elif echo "$subject" | grep -qE '^feat:'; then
-            FEATURES="${FEATURES}${formatted_note}"
-          elif echo "$subject" | grep -qE '^fix:'; then
-            FIXES="${FIXES}${formatted_note}"
-          elif echo "$subject" | grep -qE '^(chore|docs|style|refactor|test|perf):'; then
-            # Skip maintenance commits entirely
-            continue
-          else
-            # Only add to OTHER if there's actual meaningful content
-            OTHER="${OTHER}${formatted_note}"
-          fi
-        done <<< "$COMMITS"
-        
-        # Build release notes - only include sections with actual content
-        # Note: Don't include "# Release X" header - GitHub release already has that as title
-        RELEASE_NOTES="**Version:** ${CURRENT_TAG}\n"
+        # Treat commit text as data; never interpolate it into a shell program.
+        RANGE="$COMMIT_REF"
         if [ -n "$PREV_TAG" ]; then
-          RELEASE_NOTES="${RELEASE_NOTES}**Previous:** ${PREV_TAG}\n\n"
-        else
-          RELEASE_NOTES="${RELEASE_NOTES}\n"
+          RANGE="${PREV_TAG}..${COMMIT_REF}"
         fi
-        
-        # Helper function to check if content is non-empty (not just whitespace/bullets)
-        has_content() {
-          local content="$1"
-          local check=$(echo -e "$content" | tr -d '[:space:]-*')
-          [ -n "$check" ]
-        }
-        
-        if has_content "$BREAKING"; then
-          RELEASE_NOTES="${RELEASE_NOTES}## ⚠️ Breaking Changes\n\n${BREAKING}\n"
-        fi
-        
-        if has_content "$FEATURES"; then
-          RELEASE_NOTES="${RELEASE_NOTES}## ✨ Features\n\n${FEATURES}\n"
-        fi
-        
-        if has_content "$FIXES"; then
-          RELEASE_NOTES="${RELEASE_NOTES}## 🐛 Bug Fixes\n\n${FIXES}\n"
-        fi
-        
-        if has_content "$OTHER"; then
-          RELEASE_NOTES="${RELEASE_NOTES}## 📝 Other Changes\n\n${OTHER}\n"
-        fi
-        
-        if [ -n "$PREV_TAG" ]; then
-          RELEASE_NOTES="${RELEASE_NOTES}**Full Changelog:** ${PREV_TAG}...${CURRENT_TAG}"
-        else
-          RELEASE_NOTES="${RELEASE_NOTES}**Full Changelog:** ${CURRENT_TAG}"
-        fi
-        
-        # Write to file
-        echo -e "$RELEASE_NOTES" > RELEASE_NOTES.md
-        
-        echo "✅ Fallback release notes generated"
-        cat RELEASE_NOTES.md
+        {
+          printf '**Version:** %s\n\n' "$CURRENT_TAG"
+          if [ -n "$PREV_TAG" ]; then
+            printf '**Previous:** %s\n\n' "$PREV_TAG"
+          fi
+          printf '## Changes\n\n'
+          git log "$RANGE" --pretty=format:'- %h: %s' --reverse
+          printf '\n\n**Full Changelog:** %s\n' "$RANGE"
+        } > RELEASE_NOTES.md
+        echo "Fallback release notes generated"
 
     - name: Verify release notes
       shell: bash
