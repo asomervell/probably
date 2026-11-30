@@ -33,9 +33,7 @@ services:
     restart: unless-stopped
 
   db:
-    build:
-      context: .
-      dockerfile: db.Dockerfile
+    image: postgres:18-alpine
     volumes:
       - pgdata:/var/lib/postgresql
     environment:

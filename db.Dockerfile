@@ -1,32 +1,15 @@
-# PostgreSQL 18 with pg_textsearch extension for BM25 search
+# Optional PostgreSQL image with BM25 search. The default Compose stack uses
+# official PostgreSQL and the application's built-in full-text-search fallback.
 FROM postgres:18-alpine
 
-# Install build dependencies
-RUN apk add --no-cache --virtual .build-deps \
-    git \
-    make \
-    gcc \
-    musl-dev \
-    clang \
-    llvm \
-    lld
+ARG PG_TEXTSEARCH_VERSION=v1.6.0
+RUN apk add --no-cache --virtual .build-deps git make gcc musl-dev
 
-# Create symlinks for clang-19 and llvm-19 tools (PostgreSQL 18 was built with LLVM 19 for JIT)
-RUN ln -sf /usr/bin/clang /usr/bin/clang-19 && \
-    ln -sf /usr/bin/clang++ /usr/bin/clang++-19 && \
-    mkdir -p /usr/lib/llvm19/bin && \
-    ln -sf /usr/bin/llvm-lto /usr/lib/llvm19/bin/llvm-lto
-
-# Clone and build pg_textsearch
-RUN cd /tmp && \
-    git clone --depth 1 https://github.com/timescale/pg_textsearch.git && \
-    cd pg_textsearch && \
-    make USE_PGXS=1 && \
-    make USE_PGXS=1 install && \
-    cd / && \
-    rm -rf /tmp/pg_textsearch
-
-# Clean up build dependencies to reduce image size
-RUN apk del .build-deps
-
-# The extension will be available to CREATE EXTENSION pg_textsearch;
+# Disable optional LLVM bitcode generation instead of relying on a hard-coded
+# clang major version from a previous PostgreSQL base image.
+RUN git clone --depth 1 --branch "$PG_TEXTSEARCH_VERSION" \
+      https://github.com/timescale/pg_textsearch.git /tmp/pg_textsearch && \
+    make -C /tmp/pg_textsearch USE_PGXS=1 with_llvm=no && \
+    make -C /tmp/pg_textsearch USE_PGXS=1 with_llvm=no install && \
+    rm -rf /tmp/pg_textsearch && \
+    apk del .build-deps

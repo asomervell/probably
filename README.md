@@ -14,7 +14,7 @@ required. Bank connections and AI features need your own provider credentials.
 ## Start locally with Docker
 
 You need Git, Docker with Compose, and OpenSSL. The first build downloads Go
-modules and builds the PostgreSQL text-search extension, so it can take a while.
+modules and container images, so it can take a while.
 
 ```sh
 git clone https://github.com/asomervell/probably.git
@@ -54,9 +54,10 @@ go run ./cmd/server
 ```
 
 Alternatively, supply an existing PostgreSQL instance through `DATABASE_URL` and
-provide a unique `SESSION_SECRET` of at least 32 bytes. The supplied database image
-includes the `pg_textsearch` extension used by the migrations; a different server
-must provide the required extensions too. Startup applies database migrations.
+provide a unique `SESSION_SECRET` of at least 32 bytes. Compose supplies the official PostgreSQL 18 image. BM25 search through
+`pg_textsearch` is optional; migrations and queries fall back to PostgreSQL's
+built-in full-text search when it is absent. `db.Dockerfile` is available for an
+optional extension-enabled image. Startup applies database migrations.
 The server loads `.env` automatically. `PGPASSWORD` keeps the database password
 out of the URL and supports passwords containing URI-reserved characters.
 

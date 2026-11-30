@@ -40,6 +40,8 @@ jobs:
           done
           docker compose logs app db
           exit 1
+      - name: Verify the optional search-enabled database image
+        run: docker build -f db.Dockerfile -t probably-postgres-bm25:test .
       - name: Remove disposable test containers and data
         if: always()
         run: docker compose down --volumes --remove-orphans
