@@ -2,13 +2,16 @@ services:
   app:
     build: .
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - .env
     environment:
       - DATABASE_URL=postgres://finance@db:5432/finance?sslmode=disable
       - PGPASSWORD=${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD in your environment or private .env file}
       - SESSION_SECRET=${SESSION_SECRET:?Set a unique SESSION_SECRET in your environment or private .env file}
-      - COOKIE_DOMAIN=localhost
-      - BASE_URL=http://localhost:8080
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
+      - BASE_URL=${BASE_URL:-http://localhost:8080}
       - TELLER_APP_ID=${TELLER_APP_ID:-}
       - TELLER_ENVIRONMENT=${TELLER_ENVIRONMENT:-sandbox}
       - TELLER_CERT=${TELLER_CERT:-}

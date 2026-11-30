@@ -1,335 +1,140 @@
 # Probably
 
-A simple, self-hosted personal finance application with double-entry bookkeeping.
+[![Build and release](https://github.com/asomervell/probably/actions/workflows/deploy.yml/badge.svg)](https://github.com/asomervell/probably/actions/workflows/deploy.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Install
+A self-hosted personal finance application built with Go, HTMX and PostgreSQL.
+It combines a double-entry ledger with bank connections, transaction rules,
+recurring-payment tracking and optional AI assistance.
 
-```bash
-curl -fsSL https://probably.money/install.sh | sh
-```
+This project is shared as-is for self-hosting, learning and adaptation. No hosted
+service, Google Cloud account or access to the original author's secrets is
+required. Bank connections and AI features need your own provider credentials.
 
-Then run:
+## Start locally with Docker
 
-```bash
-probably
-```
+You need Git, Docker with Compose, and OpenSSL. The first build downloads Go
+modules and builds the PostgreSQL text-search extension, so it can take a while.
 
-Open http://localhost:8080 — that's it!
-
-<details>
-<summary><b>Manual installation</b></summary>
-
-**Prerequisites:** Go 1.21+ ([download](https://go.dev/dl/))
-
-```bash
+```sh
 git clone https://github.com/asomervell/probably.git
 cd probably
-export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-export PGPASSWORD="$POSTGRES_PASSWORD"
-export SESSION_SECRET="$(openssl rand -hex 32)"
-docker compose up db -d
-export DATABASE_URL="postgres://finance@localhost:5432/finance?sslmode=disable"
+sh scripts/setup-env.sh
+docker compose up --build -d
+```
+
+Open [http://localhost:8080](http://localhost:8080) and register your own account.
+There is no shared development login. The setup script generates unique secrets
+in an ignored `.env` file with private permissions; rerunning it leaves an
+existing configuration unchanged.
+
+The app and database ports bind to localhost. PostgreSQL data persists in the
+`pgdata` Compose volume when containers stop.
+
+```sh
+docker compose logs -f app  # inspect startup or application errors
+docker compose down         # stop containers; keep database data
+```
+
+Back up your database before upgrading. `docker compose down -v` permanently
+removes the database volume, so do not use it when you want to keep your records.
+Retain `.env` for the same installation: generating a different password does not
+change the password already stored in an existing PostgreSQL volume.
+
+## Run from source
+
+Use the Go version declared in [go.mod](go.mod) (currently 1.25.4 or newer).
+Start the provided PostgreSQL container, then run from the repository root so
+static assets and `.env` can be found:
+
+```sh
+sh scripts/setup-env.sh
+docker compose up --build -d db
 go run ./cmd/server
 ```
 
-</details>
+Alternatively, supply an existing PostgreSQL instance through `DATABASE_URL` and
+provide a unique `SESSION_SECRET` of at least 32 bytes. The supplied database image
+includes the `pg_textsearch` extension used by the migrations; a different server
+must provide the required extensions too. Startup applies database migrations.
+The server loads `.env` automatically. `PGPASSWORD` keeps the database password
+out of the URL and supports passwords containing URI-reserved characters.
 
-### What happens on first run
+The default runtime mode runs the web server and background workers together.
+Set `RUNTIME_MODE=app` or `RUNTIME_MODE=worker` to run them separately.
 
-- Migrations run against the database in `DATABASE_URL`
-- Create `.env` from 1Password (`make env`) for keys and a standard `DATABASE_URL`, or set `DATABASE_URL` yourself
+## Features and optional integrations
 
-## Features
+| Area | Capabilities | Configuration |
+| --- | --- | --- |
+| Ledger | Accounts, double-entry transactions, transfers, tags and rules | PostgreSQL |
+| Recurring payments | Patterns and subscription tracking | See [feature documentation](docs/features/README.md) |
+| Bank sync | Teller, Plaid and Akahu integrations | Your own provider account and credentials |
+| AI assistance | Categorization, insights, chat and statement processing | Your own supported model-provider key |
+| MCP | Connect a compatible assistant to your installation | [Claude setup](docs/claude-code/README.md) or [ChatGPT setup](docs/chatgpt-app-setup.md) |
 
-- **Double-Entry Ledger**: Proper accounting with balanced transactions
-- **Bank Syncing**: Connect to US banks via Teller.io
-- **Smart Categorization**: Rule-based and AI-powered (xAI Grok) transaction tagging
-- **Transfer Detection**: Automatic matching of inter-account transfers
-- **Multi-User Support**: Households can share or have separate ledgers
-- **Beautiful UI**: Modern dark theme with Tailwind CSS
+Start with [.env.example](.env.example). Optional integration values are empty.
+The longer [.env.1p](.env.1p) lists additional settings and can be adapted to your
+own 1Password vault with `make env-1password`; it is not required for local setup.
+See [internal/config/config.go](internal/config/config.go) for accepted settings
+and defaults. Anthropic is the default text-model route; other providers can be
+selected with `LLM_DEFAULT_MODEL`.
 
-## Connecting Claude
+Only configure integrations you intend to use. Connecting a bank, processing a
+statement or using AI can send financial data to the provider you select.
 
-Connect Claude Code or Claude Desktop to Probably's MCP server and ask about your
-real finances. See the step-by-step guide:
-[docs/claude-code/README.md](docs/claude-code/README.md).
+## Configuration and data
 
-## Tech Stack
+| Setting | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string; required |
+| `PGPASSWORD` | Password for host-side PostgreSQL clients when absent from the URL |
+| `POSTGRES_PASSWORD` | Password used when initializing the local Compose database |
+| `SESSION_SECRET` | Unique random signing key, at least 32 bytes; required |
+| `ENVIRONMENT` | Local template uses `development`; use `production` behind HTTPS |
+| `BASE_URL` / `COOKIE_DOMAIN` | Public origin and cookie scope for your installation |
+| `STORAGE_TYPE` | Local, GCS or S3 storage; local is the default |
 
-- **Backend**: Go with Chi router
-- **Database**: PostgreSQL (you supply `DATABASE_URL`, e.g. Docker Compose in this repo)
-- **Frontend**: Gomponents (Go HTML) + Tailwind CSS + HTMX
-- **Auth**: Authboss (full-featured auth library)
-- **Bank Sync**: Teller.io API
-- **AI**: xAI Grok (with function calling)
+Financial records live in PostgreSQL, not in a desktop application-support
+folder. Uploaded files and logos use the configured storage backend. Back up both
+the database and any external or local file storage you use.
 
----
+For a publicly reachable installation, configure HTTPS, the correct origin and
+cookie scope, and production settings before exposing it. The local Compose
+configuration is intended for localhost. Never commit `.env`, certificates,
+private keys, exported financial data or internal session logs.
 
-## Running Modes
+## Development and contribution
 
-### 1. PostgreSQL required
-
-`DATABASE_URL` must point at a running PostgreSQL instance (local, Docker, or hosted). Example with Docker from this repo:
-
-```bash
-export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-export PGPASSWORD="$POSTGRES_PASSWORD"
-export SESSION_SECRET="$(openssl rand -hex 32)"
-docker compose up db -d
-export DATABASE_URL="postgres://finance@localhost:5432/finance?sslmode=disable"
-go run ./cmd/server
+```sh
+make env                       # generate local .env if absent
+make build-server              # compile the server into bin/
+go test ./internal/config ./internal/auth ./internal/db ./cmd/util ./internal/handlers ./internal/mcp
+python3 .github/actions/semver/test.py
+python3 .github/actions/release-notes/test.py
 ```
 
-### 2. Development with Hot Reload
+Some integration tests require an isolated PostgreSQL database and
+`TEST_DATABASE_URL`; they skip when that configuration is absent. Never point
+integration tests at a database containing real financial records.
 
-```bash
-# Install air (one-time)
-go install github.com/air-verse/air@latest
+The optional `install.sh` source installer uses the same local configuration,
+keeps assets with the checkout, and refuses to overwrite local source edits.
+It does not provision PostgreSQL for you.
 
-# Run with hot reload
-air
-```
+The native desktop entry point uses Wails; its build requires the corresponding
+platform tools. The server path above is the simpler starting point.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the repository layout and change process.
 
-### 3. Desktop App (Native Window)
+## Releases and hosting
 
-```bash
-# Install Wails CLI (one-time)
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
+GitHub Actions builds and publishes server releases without cloud credentials.
+A server binary still needs its configuration, PostgreSQL and the matching
+`static/` assets; a release download is not a complete hosted installation.
 
-# Run desktop app
-wails dev
-```
-
----
-
-## Configuration
-
-`DATABASE_URL` is required. Create a `.env` file (for example with 1Password) to supply it and other secrets:
-
-```bash
-make env   # injects secrets from 1Password (requires op CLI + OP_SERVICE_ACCOUNT_TOKEN or personal account)
-```
-
-### Core Settings
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `PORT` | HTTP server port | `8080` |
-| `DATABASE_URL` | PostgreSQL connection string | *(required, no default)* |
-| `SESSION_SECRET` | Unique random secret of at least 32 bytes | *(required, no default)* |
-
-Session setup rejects missing, short, unresolved secret-manager references, and
-known placeholder values. Keep generated secrets in a private secret manager or
-an untracked `.env` file with mode `600`; never commit them. For an existing
-PostgreSQL volume, changing `POSTGRES_PASSWORD` alone does not rotate its role
-password: update the database role and application configuration together.
-
-Cloud setup uses the supplied `DATABASE_URL` and never creates a shared login.
-Development seeding is optional and requires `ENVIRONMENT=development` plus a
-unique `DEV_SEED_PASSWORD` (16–72 bytes). Existing seeded accounts must be
-removed or have their passwords reset before real financial data is used.
-
-### Teller.io (Bank Syncing)
-
-| Variable | Description |
-|----------|-------------|
-| `TELLER_APP_ID` | Your Teller.io application ID |
-| `TELLER_ENVIRONMENT` | `sandbox` or `production` |
-| `TELLER_CERT` | Base64-encoded Teller certificate |
-| `TELLER_KEY` | Base64-encoded Teller private key |
-| `TELLER_WEBHOOK_SECRET` | Webhook signing secret |
-
-### xAI Grok (Smart Categorization)
-
-| Variable | Description |
-|----------|-------------|
-| `XAI_API_KEY` | xAI API key (primary) |
-| `GROK_MODEL` | Model to use (default: `grok-3`) |
-| `GROQ_API_KEY` | Groq API key (fallback if xAI not set) |
-| `GROQ_MODEL` | Groq model (default: `llama-3.3-70b-versatile`) |
-
----
-
-## Data Storage Locations
-
-| Platform | Location |
-|----------|----------|
-| macOS | `~/Library/Application Support/Probably/` |
-| Linux | `~/.local/share/probably/` |
-| Windows | `%APPDATA%\Probably\` |
-
-To reset all data, delete this folder and restart.
-
----
-
-## Account Types
-
-The double-entry ledger uses standard accounting types:
-
-- **Asset**: Bank accounts, investments, cash (debits increase balance)
-- **Liability**: Credit cards, loans (credits increase balance)
-- **Income**: Salary, dividends (credits increase)
-- **Expense**: Purchases, bills (debits increase)
-- **Equity**: Opening balances, adjustments
-
-## How Transactions Work
-
-Every transaction has two or more entries that must sum to zero:
-
-```
-# Buying groceries with debit card
-Debit:  Groceries (Expense)     +$50.00
-Credit: Checking (Asset)        -$50.00
-                                -------
-                                 $0.00
-
-# Credit card payment
-Debit:  Credit Card (Liability) +$500.00  (reduces debt)
-Credit: Checking (Asset)        -$500.00  (reduces balance)
-```
-
----
-
-## Setting Up Bank Sync (Teller.io)
-
-Teller.io provides secure connections to US banks. You need a free developer account.
-
-### Quick Setup (Recommended)
-
-Run the interactive setup script:
-
-```bash
-./scripts/setup-teller.sh
-```
-
-This will guide you through the entire process.
-
-### Manual Setup
-
-<details>
-<summary>Click to expand manual instructions</summary>
-
-#### 1. Create a Teller Account
-
-1. Go to [teller.io](https://teller.io) and click "Get API Keys"
-2. Create your account and verify your email
-3. Access your [Dashboard](https://teller.io/dashboard)
-
-#### 2. Get Your Credentials
-
-From your Teller dashboard:
-
-- **Application ID**: Displayed at the top (starts with `app_`)
-- **Certificates**: Go to "Certificates" → "Generate Certificate"
-  - Download `certificate.pem`
-  - Download `private_key.pem`
-
-#### 3. Store Certificates Securely
-
-Place certificate files in the `.secure/` directory (git-ignored):
-
-```bash
-mkdir -p .secure
-mv ~/Downloads/certificate.pem .secure/
-mv ~/Downloads/private_key.pem .secure/
-```
-
-#### 4. Configure Environment
-
-Base64 encode your certificates and add to `.env`:
-
-```bash
-# Create .env if it doesn't exist
-make env
-
-# Encode certificates (macOS/Linux)
-TELLER_CERT=$(base64 < .secure/certificate.pem | tr -d '\n')
-TELLER_KEY=$(base64 < .secure/private_key.pem | tr -d '\n')
-
-# Add to .env (or edit manually)
-echo "TELLER_APP_ID=app_your_app_id" >> .env
-echo "TELLER_ENVIRONMENT=sandbox" >> .env  
-echo "TELLER_CERT=$TELLER_CERT" >> .env
-echo "TELLER_KEY=$TELLER_KEY" >> .env
-```
-
-</details>
-
-### Environments
-
-| Environment | Description |
-|-------------|-------------|
-| `sandbox` | Test with fake banks. Username: `username`, Password: `password` |
-| `production` | Connect to real US banks |
-
-### Webhooks (Optional)
-
-For real-time transaction updates:
-
-1. In Teller Dashboard → Application Settings
-2. Set webhook URL: `https://yourdomain.com/api/teller/webhook`
-3. Copy the signing secret to `TELLER_WEBHOOK_SECRET` in `.env`
-
----
-
-## Setting Up AI Categorization (xAI Grok)
-
-1. Sign up at [console.x.ai](https://console.x.ai)
-2. Create an API key
-3. Add to your `.env`:
-   ```
-   XAI_API_KEY=xai-xxx
-   ```
-
-Transactions are automatically categorized in the background via a rate-limited worker. xAI Grok supports function calling, which enables merchant search to reduce duplicate merchant records.
-
----
-
-## Project Structure
-
-```
-probably/
-├── cmd/
-│   └── server/          # Web server entry point
-├── internal/
-│   ├── auth/            # Authboss configuration
-│   ├── categorize/      # AI categorization worker
-│   ├── config/          # Configuration loading
-│   ├── db/              # Database connection & migrations
-│   ├── handlers/        # HTTP handlers
-│   ├── ledger/          # Double-entry logic
-│   ├── models/          # Data models & stores
-│   ├── sync/            # Teller sync & transfer matching
-│   └── views/           # Gomponents templates
-├── scripts/             # Setup scripts
-├── static/              # CSS files
-├── main.go              # Desktop app entry point (Wails)
-└── wails.json           # Wails configuration
-```
-
----
-
-## Troubleshooting
-
-### Port already in use
-
-```bash
-# Use a different port
-PORT=3000 go run ./cmd/server
-```
-
-### PostgreSQL won't start
-
-Delete the data directory to reset:
-- macOS: `rm -rf ~/Library/Application\ Support/Probably/postgres`
-- Linux: `rm -rf ~/.local/share/probably/postgres`
-
-### First run is slow
-
-The first run downloads PostgreSQL binaries (~100MB). Subsequent runs start in seconds.
-
----
+Cloud Run deployment is an optional template, disabled by default. Only enable
+it for your own project if you need it; see [the deployment guide](.github/DEPLOYMENT.md).
 
 ## License
 
-MIT
+[MIT](LICENSE). Third-party dependencies retain their own licenses and notices.

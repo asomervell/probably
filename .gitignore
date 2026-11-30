@@ -1,6 +1,7 @@
 # Binaries
 /probably
 /server
+/probably-server
 /util
 /bin/
 /main
@@ -23,6 +24,7 @@ logs/
 .env
 .env.*
 !.env.1p
+!.env.example
 
 # Teller certificates (NEVER COMMIT)
 .secure/

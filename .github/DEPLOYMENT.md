@@ -1,4 +1,9 @@
-# Deployment to Google Cloud Run
+# Optional deployment to Google Cloud Run
+
+Cloud deployment is disabled by default. Building, releasing and self-hosting
+Probably require no Google Cloud account. Set the repository Actions variable
+`ENABLE_CLOUD_DEPLOYMENT` to `true` only after configuring your own cloud project
+and the prerequisites below. Leave it unset for an ordinary open-source fork.
 
 The workflow builds a Linux server, publishes a GitHub release and deploys the
 existing `probably-app` and `probably-worker` services in `us-west1`. Deployments

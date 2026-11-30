@@ -1,219 +1,68 @@
 #!/bin/sh
-# Probably - Personal Finance Tracker
-# Install script: curl -fsSL https://probably.money/install.sh | sh
-set -e
+# Optional source installer. See README.md for Docker and manual setup.
+set -eu
 
-# Colors (if terminal supports it)
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-BOLD='\033[1m'
-NC='\033[0m' # No Color
-
-# Disable colors if not a terminal
-if [ ! -t 1 ]; then
-    RED=''
-    GREEN=''
-    YELLOW=''
-    BLUE=''
-    BOLD=''
-    NC=''
-fi
-
-print_banner() {
-    echo ""
-    echo "${BLUE}╔═══════════════════════════════════════════╗${NC}"
-    echo "${BLUE}║${NC}   ${BOLD}Probably${NC} - Personal Finance Tracker    ${BLUE}║${NC}"
-    echo "${BLUE}╚═══════════════════════════════════════════╝${NC}"
-    echo ""
-}
-
-info() {
-    echo "${BLUE}==>${NC} ${BOLD}$1${NC}"
-}
-
-success() {
-    echo "${GREEN}==>${NC} ${BOLD}$1${NC}"
-}
-
-warn() {
-    echo "${YELLOW}==>${NC} ${BOLD}$1${NC}"
-}
-
-error() {
-    echo "${RED}==>${NC} ${BOLD}$1${NC}"
-}
-
-# Detect OS and architecture
-detect_platform() {
-    OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-    ARCH=$(uname -m)
-    
-    case "$ARCH" in
-        x86_64) ARCH="amd64" ;;
-        aarch64|arm64) ARCH="arm64" ;;
-        *) error "Unsupported architecture: $ARCH"; exit 1 ;;
-    esac
-    
-    case "$OS" in
-        darwin|linux) ;;
-        *) error "Unsupported OS: $OS"; exit 1 ;;
-    esac
-}
-
-# Check if a command exists
-has() {
-    command -v "$1" >/dev/null 2>&1
-}
-
-# Check for Go installation
-check_go() {
-    if has go; then
-        GO_VERSION=$(go version | awk '{print $3}' | sed 's/go//')
-        MAJOR=$(echo "$GO_VERSION" | cut -d. -f1)
-        MINOR=$(echo "$GO_VERSION" | cut -d. -f2)
-        
-        if [ "$MAJOR" -gt 1 ] || { [ "$MAJOR" -eq 1 ] && [ "$MINOR" -ge 21 ]; }; then
-            success "Go $GO_VERSION found"
-            return 0
-        else
-            warn "Go $GO_VERSION found, but 1.21+ is required"
-            return 1
-        fi
-    else
-        return 1
-    fi
-}
-
-# Install Go (provide instructions)
-install_go_instructions() {
-    echo ""
-    error "Go 1.21+ is required but not found."
-    echo ""
-    echo "Install Go using one of these methods:"
-    echo ""
-    
-    if [ "$OS" = "darwin" ]; then
-        echo "  ${BOLD}Homebrew (recommended):${NC}"
-        echo "    brew install go"
-        echo ""
-        echo "  ${BOLD}Official installer:${NC}"
-        echo "    https://go.dev/dl/"
-    else
-        echo "  ${BOLD}Package manager:${NC}"
-        echo "    # Ubuntu/Debian"
-        echo "    sudo apt install golang-go"
-        echo ""
-        echo "    # Fedora"
-        echo "    sudo dnf install golang"
-        echo ""
-        echo "    # Arch"
-        echo "    sudo pacman -S go"
-        echo ""
-        echo "  ${BOLD}Official installer:${NC}"
-        echo "    https://go.dev/dl/"
-    fi
-    echo ""
-    echo "After installing Go, run this script again:"
-    echo "  curl -fsSL https://probably.money/install.sh | sh"
-    echo ""
-}
-
-# Default install directory
 INSTALL_DIR="${PROBABLY_INSTALL_DIR:-$HOME/.probably}"
 BIN_DIR="${PROBABLY_BIN_DIR:-$HOME/.local/bin}"
+REPOSITORY=https://github.com/asomervell/probably.git
 
-print_banner
-detect_platform
-
-info "Detected platform: $OS/$ARCH"
-
-# Check for Go
-if ! check_go; then
-    install_go_instructions
-    exit 1
-fi
-
-# Check for git
-if ! has git; then
-    error "Git is required but not found."
-    echo ""
-    if [ "$OS" = "darwin" ]; then
-        echo "Install with: xcode-select --install"
-    else
-        echo "Install with your package manager (apt install git, etc.)"
+for tool in git go openssl; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "$tool is required. See the repository README and go.mod for prerequisites." >&2
+        exit 1
     fi
-    exit 1
-fi
+done
 
-# Clone or update repository
-if [ -d "$INSTALL_DIR" ]; then
-    info "Updating existing installation..."
-    cd "$INSTALL_DIR"
-    git fetch origin
-    git reset --hard origin/main
+if [ -e "$INSTALL_DIR" ]; then
+    if [ ! -d "$INSTALL_DIR/.git" ]; then
+        echo "Refusing to overwrite an existing non-repository directory: $INSTALL_DIR" >&2
+        exit 1
+    fi
+    origin=$(git -C "$INSTALL_DIR" remote get-url origin)
+    case "$origin" in
+        https://github.com/asomervell/probably|https://github.com/asomervell/probably.git) ;;
+        *) echo "Existing checkout has a different origin; leaving it unchanged." >&2; exit 1 ;;
+    esac
+    if [ -n "$(git -C "$INSTALL_DIR" status --porcelain)" ]; then
+        echo "Existing checkout has local changes; leaving it unchanged." >&2
+        exit 1
+    fi
+    git -C "$INSTALL_DIR" fetch origin main
+    git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD
 else
-    info "Cloning Probably to $INSTALL_DIR..."
-    git clone --depth 1 https://github.com/asomervell/probably.git "$INSTALL_DIR"
-    cd "$INSTALL_DIR"
+    git clone --depth 1 "$REPOSITORY" "$INSTALL_DIR"
 fi
 
-# Build the server
-info "Building Probably..."
 cd "$INSTALL_DIR"
 go build -o probably-server ./cmd/server
+sh scripts/setup-env.sh
 
-# Create bin directory and symlink
 mkdir -p "$BIN_DIR"
-ln -sf "$INSTALL_DIR/probably-server" "$BIN_DIR/probably"
-
-# Check if BIN_DIR is in PATH
-case ":$PATH:" in
-    *":$BIN_DIR:"*) IN_PATH=true ;;
-    *) IN_PATH=false ;;
-esac
-
-echo ""
-success "Probably installed successfully!"
-echo ""
-
-if [ "$IN_PATH" = false ]; then
-    warn "$BIN_DIR is not in your PATH"
-    echo ""
-    echo "Add it to your shell config:"
-    echo ""
-    
-    if [ -f "$HOME/.zshrc" ]; then
-        echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
-        echo "  source ~/.zshrc"
-    elif [ -f "$HOME/.bashrc" ]; then
-        echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"
-        echo "  source ~/.bashrc"
-    else
-        echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
+launcher="$BIN_DIR/probably"
+if [ -L "$launcher" ]; then
+    if [ "$(readlink "$launcher")" != "$INSTALL_DIR/probably-server" ]; then
+        echo "Refusing to replace an unrelated launcher: $launcher" >&2
+        exit 1
     fi
-    echo ""
-    echo "Or run directly:"
-    echo "  ${BOLD}$INSTALL_DIR/probably-server${NC}"
-else
-    echo "Run Probably with:"
-    echo "  ${BOLD}probably${NC}"
+elif [ -e "$launcher" ] && ! grep -q '^# Probably launcher$' "$launcher"; then
+    echo "Refusing to replace an unrelated executable: $launcher" >&2
+    exit 1
 fi
 
-echo ""
-echo "Then open: ${BLUE}http://localhost:8080${NC}"
-echo ""
-echo "─────────────────────────────────────────────"
-echo ""
-echo "📁 Installation directory: $INSTALL_DIR"
-echo "🗄️  Data stored in:"
-if [ "$OS" = "darwin" ]; then
-    echo "   ~/Library/Application Support/Probably/"
-else
-    echo "   ~/.local/share/probably/"
-fi
-echo ""
-echo "To uninstall:"
-echo "  rm -rf $INSTALL_DIR $BIN_DIR/probably"
-echo ""
+# Quote the checkout path as shell data, including spaces and single quotes.
+quoted_dir=$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")
+tmp_launcher=$(mktemp "$BIN_DIR/.probably-launcher.XXXXXX")
+trap 'rm -f "$tmp_launcher"' EXIT HUP INT TERM
+printf '#!/bin/sh\n# Probably launcher\ncd '\''%s'\'' || exit 1\nexec ./probably-server "$@"\n' "$quoted_dir" > "$tmp_launcher"
+chmod 755 "$tmp_launcher"
+mv -f "$tmp_launcher" "$launcher"
+
+echo "Installed the server and local configuration in $INSTALL_DIR"
+echo "Start PostgreSQL separately: cd '$INSTALL_DIR' && docker compose up --build -d db"
+echo "Then run: $launcher"
+echo "The launcher loads configuration and static assets from the checkout."
+echo "Financial records are stored in PostgreSQL; back up its volume and your .env."
+case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *) echo "Add $BIN_DIR to your PATH to run 'probably' by name." ;;
+esac

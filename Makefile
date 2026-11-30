@@ -1,7 +1,7 @@
 # Probably - Makefile
 # Build targets for both web server and desktop app
 
-.PHONY: all dev build clean server desktop desktop-dev desktop-build deps db-up env help _dev-inner build-app build-worker build-dev
+.PHONY: all dev build clean server desktop desktop-dev desktop-build deps db-up env env-1password help _dev-inner build-app build-worker build-dev
 
 # Resolve the `air` binary even when GOPATH/bin isn't on PATH.
 AIR := $(shell which air 2>/dev/null || echo $(shell go env GOPATH)/bin/air)
@@ -14,6 +14,10 @@ all: help
 # ============================================================================
 
 env:
+	@sh scripts/setup-env.sh
+
+# Optional: inject an operator-owned 1Password template.
+env-1password:
 	@echo "🔐 Injecting secrets from 1Password into .env..."
 	@if [ ! -f .env.1p ]; then echo "❌ .env.1p not found" && exit 1; fi
 	@umask 077; \
@@ -317,7 +321,7 @@ help:
 	@echo "========================="
 	@echo ""
 	@echo "Setup:"
-	@echo "  make env              - Create .env by injecting secrets from 1Password"
+	@echo "  make env              - Create a private .env with generated local secrets"
 	@echo ""
 	@echo "Web Server:"
 	@echo "  make dev              - Run app (8080) + worker (8081) in dev mode"
