@@ -34,6 +34,9 @@ jobs:
 
       - run: go mod download
 
+      - name: Test semantic version calculation
+        run: python3 .github/actions/semver/test.py
+
       - name: Calculate semantic version
         id: semver
         uses: ./.github/actions/semver
