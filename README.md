@@ -24,8 +24,11 @@ Open http://localhost:8080 — that's it!
 ```bash
 git clone https://github.com/asomervell/probably.git
 cd probably
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+export PGPASSWORD="$POSTGRES_PASSWORD"
+export SESSION_SECRET="$(openssl rand -hex 32)"
 docker compose up db -d
-export DATABASE_URL="postgres://finance:secret@localhost:5432/finance?sslmode=disable"
+export DATABASE_URL="postgres://finance@localhost:5432/finance?sslmode=disable"
 go run ./cmd/server
 ```
 
@@ -69,8 +72,11 @@ real finances. See the step-by-step guide:
 `DATABASE_URL` must point at a running PostgreSQL instance (local, Docker, or hosted). Example with Docker from this repo:
 
 ```bash
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+export PGPASSWORD="$POSTGRES_PASSWORD"
+export SESSION_SECRET="$(openssl rand -hex 32)"
 docker compose up db -d
-export DATABASE_URL="postgres://finance:secret@localhost:5432/finance?sslmode=disable"
+export DATABASE_URL="postgres://finance@localhost:5432/finance?sslmode=disable"
 go run ./cmd/server
 ```
 
@@ -110,7 +116,18 @@ make env   # injects secrets from 1Password (requires op CLI + OP_SERVICE_ACCOUN
 |----------|-------------|---------|
 | `PORT` | HTTP server port | `8080` |
 | `DATABASE_URL` | PostgreSQL connection string | *(required, no default)* |
-| `SESSION_SECRET` | 32+ char secret for sessions | Auto-generated for dev |
+| `SESSION_SECRET` | Unique random secret of at least 32 bytes | *(required, no default)* |
+
+Session setup rejects missing, short, unresolved secret-manager references, and
+known placeholder values. Keep generated secrets in a private secret manager or
+an untracked `.env` file with mode `600`; never commit them. For an existing
+PostgreSQL volume, changing `POSTGRES_PASSWORD` alone does not rotate its role
+password: update the database role and application configuration together.
+
+Cloud setup uses the supplied `DATABASE_URL` and never creates a shared login.
+Development seeding is optional and requires `ENVIRONMENT=development` plus a
+unique `DEV_SEED_PASSWORD` (16–72 bytes). Existing seeded accounts must be
+removed or have their passwords reset before real financial data is used.
 
 ### Teller.io (Bank Syncing)
 

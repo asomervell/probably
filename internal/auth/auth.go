@@ -20,6 +20,9 @@ import (
 
 // SetupAuthboss initializes and configures Authboss
 func SetupAuthboss(cfg *config.Config, database *db.DB) (*authboss.Authboss, *sessions.CookieStore, error) {
+	if err := cfg.RequireSessionSecret(); err != nil {
+		return nil, nil, err
+	}
 	ab := authboss.New()
 
 	// Cookie store for sessions

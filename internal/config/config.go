@@ -142,6 +142,20 @@ func (c *Config) RequireDatabaseURL() error {
 	return nil
 }
 
+// RequireSessionSecret rejects absent or placeholder keys before any cookie is signed.
+func (c *Config) RequireSessionSecret() error {
+	secret := c.SessionSecret
+	normalized := strings.ToLower(strings.TrimSpace(secret))
+	if len(secret) < 32 || secret != strings.TrimSpace(secret) ||
+		strings.HasPrefix(normalized, "change-me") ||
+		strings.HasPrefix(normalized, "op://") ||
+		strings.HasPrefix(normalized, "your-") ||
+		strings.HasPrefix(normalized, "replace-") {
+		return fmt.Errorf("SESSION_SECRET must be a unique random secret of at least 32 bytes; inject it from a secret manager or generate it with openssl rand -hex 32")
+	}
+	return nil
+}
+
 func Load() *Config {
 	cfg := &Config{
 		Port:        getEnv("PORT", "8080"),
@@ -151,7 +165,7 @@ func Load() *Config {
 		// No default: PostgreSQL must be provided (Docker, system install, or hosted).
 		DatabaseURL: strings.TrimSpace(getEnv("DATABASE_URL", "")),
 
-		SessionSecret: getEnv("SESSION_SECRET", "change-me-in-production-32-chars"),
+		SessionSecret: getEnv("SESSION_SECRET", ""),
 
 		TellerAppID:         getEnv("TELLER_APP_ID", ""),
 		TellerEnvironment:   getEnv("TELLER_ENVIRONMENT", "sandbox"),

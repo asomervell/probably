@@ -11,10 +11,10 @@ bash scripts/cloud-setup.sh
 This single command:
 1. Creates `.env` from `.env.1p` via 1Password if missing
 2. Builds the server binary
-3. Starts ngrok for public webhook URLs
-4. Runs all database migrations
-5. Seeds the dev user (idempotent)
-6. Starts the application server on port 8080
+3. Checks the explicitly configured database and session secret
+4. Starts ngrok for public webhook URLs
+5. Runs all database migrations
+6. Starts the application server on port 8080 (no automatic development account)
 
 ## Secrets & Environment
 
@@ -32,18 +32,21 @@ make env   # injects secrets from 1Password into .env
 `make dev` runs `make env` automatically if `.env` is missing.
 When `OP_SERVICE_ACCOUNT_TOKEN` is set it is used automatically; otherwise the personal account at `my.1password.com` is used.
 
-## Dev User Credentials
+## Development Accounts
 
-| Field    | Value               |
-|----------|---------------------|
-| Email    | `dev@probably.test` |
-| Password | `devsecret1`        |
-| URL      | http://localhost:8080 (or ngrok URL below) |
+Prefer registering your own account. Seeding is opt-in, only for a private
+non-production database. It requires `ENVIRONMENT=development` and a unique
+`DEV_SEED_PASSWORD` (16–72 bytes). The password is never printed.
 
-Seed manually at any time:
 ```bash
+export ENVIRONMENT=development
+export DEV_SEED_PASSWORD="$(openssl rand -hex 24)"
 go run ./cmd/util seed
 ```
+
+The seed account uses `dev@probably.test`. An existing account is left unchanged;
+use password reset to rotate its credentials. Do not expose a seeded instance
+through a public tunnel without separate access control.
 
 ## ngrok — Public Webhook URLs
 
@@ -101,8 +104,8 @@ Logs:
 
 - Migrations: `internal/db/migrations/` (numbered `NNN_description.sql`)
 - Driver: goose + PostgreSQL
-- Cloud / CI: Docker postgres (`docker compose up db -d`), `DATABASE_URL=postgres://finance:secret@localhost:5432/finance?sslmode=disable`
-- `cloud-setup.sh` starts the container and writes `DATABASE_URL` to `.env` automatically
+- Local Docker: set unique `POSTGRES_PASSWORD` and `SESSION_SECRET` values before `docker compose up db -d`; the database port binds only to localhost. Supply `PGPASSWORD` and a passwordless local `DATABASE_URL` when running Go commands.
+- `cloud-setup.sh` preserves and requires the explicitly configured `DATABASE_URL`; start local PostgreSQL separately.
 - Migrations run via `go run ./cmd/util migrate` (or automatically on server start when `DATABASE_URL` is set)
 
 ## Commit Messages

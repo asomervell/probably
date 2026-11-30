@@ -16,11 +16,14 @@ all: help
 env:
 	@echo "🔐 Injecting secrets from 1Password into .env..."
 	@if [ ! -f .env.1p ]; then echo "❌ .env.1p not found" && exit 1; fi
-	@if [ -n "$$OP_SERVICE_ACCOUNT_TOKEN" ]; then \
+	@umask 077; \
+	if [ -f .env ]; then chmod 600 .env; fi; \
+	if [ -n "$$OP_SERVICE_ACCOUNT_TOKEN" ]; then \
 		op inject -i .env.1p -o .env; \
 	else \
 		op inject -i .env.1p -o .env --account my.1password.com; \
 	fi
+	@chmod 600 .env
 	@echo "✅ .env created from .env.1p"
 
 # ============================================================================
@@ -297,7 +300,7 @@ test:
 test-integration:
 	@echo "🧪 Running integration tests..."
 	@echo "💡 Requires PostgreSQL running (make db-up)"
-	TEST_DATABASE_URL=postgres://finance:secret@localhost:5432/finance?sslmode=disable go test -v ./...
+	TEST_DATABASE_URL="$${TEST_DATABASE_URL:?Set TEST_DATABASE_URL for an isolated test database}" go test -v ./...
 
 # Run linter
 lint:

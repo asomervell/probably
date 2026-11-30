@@ -67,3 +67,24 @@ func TestLoadDefaultModel(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadSessionSecretHasNoFallback(t *testing.T) {
+	t.Setenv("SESSION_SECRET", "")
+	if got := Load().SessionSecret; got != "" {
+		t.Fatal("missing SESSION_SECRET must not activate a shared signing key")
+	}
+}
+
+func TestRequireSessionSecret(t *testing.T) {
+	for _, secret := range []string{"", "short", "change-me-in-production-32-chars!!", "CHANGE-ME-in-production-32-chars!!", "op://Probably/App/SESSION_SECRET", "your-secret-placeholder-value-123456", "replace-this-secret-value-123456789", "  0123456789abcdef0123456789abcdef  "} {
+		t.Run(secret, func(t *testing.T) {
+			if err := (&Config{SessionSecret: secret}).RequireSessionSecret(); err == nil {
+				t.Fatal("unsafe session configuration was accepted")
+			}
+		})
+	}
+	const valid = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := (&Config{SessionSecret: valid}).RequireSessionSecret(); err != nil {
+		t.Fatalf("valid supplied session secret rejected: %v", err)
+	}
+}

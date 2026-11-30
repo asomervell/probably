@@ -57,3 +57,6 @@ ngrok.yml
 # macOS
 .DS_Store
 mcp-server
+
+# Internal agent session logs must remain private
+docs/changelog/

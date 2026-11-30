@@ -39,6 +39,14 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 
+	seedPassword := ""
+	if command == "seed" {
+		seedPassword = os.Getenv("DEV_SEED_PASSWORD")
+		if err := validateDevSeed(cfg.Environment, seedPassword); err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	// Connect to database
 	database, err := db.Connect(cfg.DatabaseURL)
 	if err != nil {
@@ -64,7 +72,7 @@ func main() {
 	case "firecrawl-cache-stats":
 		firecrawlCacheStats(ctx, database, os.Args[2:])
 	case "seed":
-		seedDevUser(ctx, database)
+		seedDevUser(ctx, database, seedPassword)
 	case "embedding":
 		EmbeddingSubcommand()
 	case "help", "-h", "--help":
@@ -89,7 +97,7 @@ func printUsage() {
 	fmt.Println("  requeue-enrichment   Reset all transactions for re-enrichment and clean up entities")
 	fmt.Println("  backtest-insights    Back-test LLM insights on historical data")
 	fmt.Println("  firecrawl-cache-stats Show Firecrawl cache hit/miss statistics")
-	fmt.Println("  seed                 Seed dev user (dev@probably.test / devsecret1) for cloud environments")
+	fmt.Println("  seed                 Seed a development user (requires ENVIRONMENT=development and DEV_SEED_PASSWORD)")
 	fmt.Println("  embedding            Generate and manage vector embeddings for entities")
 	fmt.Println("  help                 Show this help message")
 	fmt.Println()
@@ -97,12 +105,19 @@ func printUsage() {
 	fmt.Println()
 }
 
-const (
-	devEmail    = "dev@probably.test"
-	devPassword = "devsecret1"
-)
+const devEmail = "dev@probably.test"
 
-func seedDevUser(ctx context.Context, database *db.DB) {
+func validateDevSeed(environment, password string) error {
+	if environment != "development" {
+		return fmt.Errorf("dev seeding requires ENVIRONMENT=development and must only be used with a private development database")
+	}
+	if len(password) < 16 || len(password) > 72 || password != strings.TrimSpace(password) || strings.HasPrefix(strings.ToLower(password), "op://") {
+		return fmt.Errorf("DEV_SEED_PASSWORD must be a unique password between 16 and 72 bytes; generate it with openssl rand -hex 24")
+	}
+	return nil
+}
+
+func seedDevUser(ctx context.Context, database *db.DB, devPassword string) {
 	users := models.NewUserStore(database.Pool)
 	ledgers := models.NewLedgerStore(database.Pool)
 
@@ -110,7 +125,7 @@ func seedDevUser(ctx context.Context, database *db.DB) {
 	existing, err := users.GetByEmail(ctx, devEmail)
 	if err == nil && existing != nil {
 		fmt.Printf("✅ Dev user already exists: %s\n", devEmail)
-		fmt.Printf("   Password: %s\n", devPassword)
+		fmt.Println("   Existing credentials were not changed; use password reset to rotate them.")
 		ledger, lerr := ledgers.GetByUserID(ctx, existing.ID)
 		if lerr == nil {
 			fmt.Printf("   Ledger ID: %s\n", ledger.ID)
@@ -145,7 +160,7 @@ func seedDevUser(ctx context.Context, database *db.DB) {
 
 	fmt.Println("✅ Dev user seeded:")
 	fmt.Printf("   Email:     %s\n", devEmail)
-	fmt.Printf("   Password:  %s\n", devPassword)
+	fmt.Println("   Password: supplied through DEV_SEED_PASSWORD (not displayed)")
 	fmt.Printf("   User ID:   %s\n", user.ID)
 	fmt.Printf("   Ledger ID: %s\n", ledger.ID)
 }
@@ -611,7 +626,6 @@ func truncateStr(s string, max int) string {
 	}
 	return s[:max-3] + "..."
 }
-
 
 func firecrawlCacheStats(ctx context.Context, database *db.DB, args []string) {
 	// Parse flags for this subcommand

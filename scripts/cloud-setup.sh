@@ -1,17 +1,16 @@
 #!/bin/bash
 # Cloud development environment setup for Probably.
 # Idempotent: safe to run multiple times.
-# Uses system PostgreSQL (preferred) or Docker postgres as fallback.
-# Starts ngrok (if available/configured), runs migrations, seeds dev user, starts server.
+# Uses the explicitly configured DATABASE_URL; never creates shared database credentials.
+# Starts ngrok (if available/configured), runs migrations, and starts the server.
 
 set -e
+umask 077
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
 
 PORT="${PORT:-8080}"
-DEV_EMAIL="dev@probably.test"
-DEV_PASSWORD="devsecret1"
 
 # ---- colours ----
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
@@ -45,93 +44,18 @@ set -a
 source "$REPO_DIR/.env" 2>/dev/null || true
 set +a
 
-# ---- postgres setup ----
-# Prefer system PostgreSQL (no Docker needed), fall back to Docker.
-DB_URL=""
-
-start_system_postgres() {
-    # Check if pg_ctlcluster is available (Debian/Ubuntu system postgres)
-    if ! which pg_ctlcluster > /dev/null 2>&1; then
-        return 1
-    fi
-
-    # Find the installed postgres version
-    PG_VER=$(pg_lsclusters --no-header 2>/dev/null | awk '{print $1}' | head -1)
-    PG_CLUSTER=$(pg_lsclusters --no-header 2>/dev/null | awk '{print $2}' | head -1)
-    if [ -z "$PG_VER" ]; then
-        return 1
-    fi
-
-    info "Using system PostgreSQL $PG_VER ($PG_CLUSTER)..."
-    STATUS=$(pg_lsclusters --no-header 2>/dev/null | awk '{print $4}' | head -1)
-    if [ "$STATUS" != "online" ]; then
-        pg_ctlcluster "$PG_VER" "$PG_CLUSTER" start > /dev/null 2>&1 || return 1
-        sleep 2
-    fi
-
-    # Create user+db if they don't exist (run as postgres OS user)
-    su -c "psql -c \"CREATE USER finance WITH PASSWORD 'secret';\" 2>/dev/null; \
-           psql -c \"CREATE DATABASE finance OWNER finance;\" 2>/dev/null; \
-           psql -c \"GRANT ALL PRIVILEGES ON DATABASE finance TO finance;\" 2>/dev/null; \
-           true" postgres 2>/dev/null || true
-
-    DB_URL="postgres://finance:secret@localhost:5432/finance?sslmode=disable"
-    return 0
-}
-
-start_docker_postgres() {
-    if ! docker info > /dev/null 2>&1; then
-        return 1
-    fi
-
-    CONTAINER_NAME="probably-db-dev"
-    info "Starting PostgreSQL container ($CONTAINER_NAME)..."
-
-    if docker container inspect "$CONTAINER_NAME" > /dev/null 2>&1; then
-        if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null)" != "true" ]; then
-            docker start "$CONTAINER_NAME" > /dev/null
-        fi
-    else
-        docker run -d \
-            --name "$CONTAINER_NAME" \
-            -e POSTGRES_DB=finance \
-            -e POSTGRES_USER=finance \
-            -e POSTGRES_PASSWORD=secret \
-            -p 5432:5432 \
-            postgres:17-alpine > /dev/null
-        success "Container started"
-    fi
-
-    # Wait for postgres to be ready
-    MAX_PG_WAIT=60; PG_WAITED=0
-    until docker exec "$CONTAINER_NAME" pg_isready -U finance -d finance > /dev/null 2>&1; do
-        PG_WAITED=$((PG_WAITED + 1))
-        [ "$PG_WAITED" -ge "$MAX_PG_WAIT" ] && warn "PostgreSQL did not become ready after ${MAX_PG_WAIT}s" && exit 1
-        sleep 1
-    done
-
-    DB_URL="postgres://finance:secret@localhost:5432/finance?sslmode=disable"
-    return 0
-}
-
-if start_system_postgres; then
-    success "System PostgreSQL ready"
-elif start_docker_postgres; then
-    success "Docker PostgreSQL ready"
-else
-    warn "Neither system PostgreSQL nor Docker is available. Install one of them, or set DATABASE_URL in .env to a reachable PostgreSQL server."
+# ---- database configuration ----
+# Preserve the configured DSN. Local PostgreSQL can be started separately with
+# docker compose up db -d after supplying a unique POSTGRES_PASSWORD.
+if [ -z "${DATABASE_URL:-}" ] || [[ "$DATABASE_URL" == op://* ]]; then
+    warn "Set DATABASE_URL to a configured PostgreSQL database before running setup"
     exit 1
 fi
-
-# Set DATABASE_URL in .env if we found a database
-if [ -n "$DB_URL" ]; then
-    if grep -q "^DATABASE_URL=" "$REPO_DIR/.env"; then
-        sed -i "s|^DATABASE_URL=.*|DATABASE_URL=$DB_URL|" "$REPO_DIR/.env"
-    else
-        echo "DATABASE_URL=$DB_URL" >> "$REPO_DIR/.env"
-    fi
-    export DATABASE_URL="$DB_URL"
+if [ -z "${SESSION_SECRET:-}" ] || [ "${#SESSION_SECRET}" -lt 32 ] || [[ "$SESSION_SECRET" == [cC][hH][aA][nN][gG][eE]-[mM][eE]* ]] || [[ "$SESSION_SECRET" == op://* ]]; then
+    warn "Set a unique SESSION_SECRET of at least 32 bytes before running setup"
+    exit 1
 fi
+chmod 600 "$REPO_DIR/.env"
 
 # ---- ngrok ----
 start_ngrok() {
@@ -231,13 +155,8 @@ else
 fi
 success "Migrations complete"
 
-# ---- seed ----
-info "Seeding dev user..."
-if [ -n "$DATABASE_URL" ]; then
-    DATABASE_URL="$DATABASE_URL" go run ./cmd/util seed
-else
-    go run ./cmd/util seed
-fi
+# Development users are never seeded automatically. Use the opt-in utility
+# with ENVIRONMENT=development and a unique DEV_SEED_PASSWORD on a private DB.
 
 # ---- start server ----
 info "Starting application server on port $PORT..."
@@ -280,9 +199,7 @@ echo ""
 echo -e "  ${BOLD}App URL:${NC}      $PUBLIC_URL"
 echo -e "  ${BOLD}Local URL:${NC}    $LOCAL_URL"
 echo ""
-echo -e "  ${BOLD}Dev login:${NC}"
-echo -e "    Email:    $DEV_EMAIL"
-echo -e "    Password: $DEV_PASSWORD"
+echo "  Register your own account; no shared development login was created."
 echo ""
 if [ -n "$NGROK_URL" ]; then
 echo -e "  ${BOLD}Webhook URLs:${NC}"
